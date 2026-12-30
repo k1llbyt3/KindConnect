@@ -1,5 +1,4 @@
 steps:
-  # Build the container image
   - name: 'gcr.io/cloud-builders/docker'
     args:
       - 'build'
@@ -16,16 +15,14 @@ steps:
       - '--build-arg'
       - 'VITE_FIREBASE_APP_ID=$_VITE_FIREBASE_APP_ID'
       - '--build-arg'
-      - 'VITE_GEMINI_API_KEY=$_VITE_GEMINI_API_KEY'
+      - 'VITE_AI_API_URL=$_VITE_AI_API_URL'
       - '-t'
-      - 'gcr.io/$PROJECT_ID/kind-connect:$COMMIT_SHA'
+      - '$_AR_REGION-docker.pkg.dev/$PROJECT_ID/$_AR_REPO/kind-connect:$COMMIT_SHA'
       - '.'
 
-  # Push the container image to Container Registry
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', 'gcr.io/$PROJECT_ID/kind-connect:$COMMIT_SHA']
+    args: ['push', '$_AR_REGION-docker.pkg.dev/$PROJECT_ID/$_AR_REPO/kind-connect:$COMMIT_SHA']
 
-  # Deploy container image to Cloud Run
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
     entrypoint: gcloud
     args:
@@ -33,9 +30,9 @@ steps:
       - 'deploy'
       - 'kind-connect'
       - '--image'
-      - 'gcr.io/$PROJECT_ID/kind-connect:$COMMIT_SHA'
+      - '$_AR_REGION-docker.pkg.dev/$PROJECT_ID/$_AR_REPO/kind-connect:$COMMIT_SHA'
       - '--region'
-      - 'us-central1'
+      - '$_AR_REGION'
       - '--platform'
       - 'managed'
       - '--allow-unauthenticated'
@@ -47,16 +44,18 @@ steps:
       - '1'
 
 images:
-  - 'gcr.io/$PROJECT_ID/kind-connect:$COMMIT_SHA'
+  - '$_AR_REGION-docker.pkg.dev/$PROJECT_ID/$_AR_REPO/kind-connect:$COMMIT_SHA'
 
 substitutions:
+  _AR_REGION: 'us-central1'
+  _AR_REPO: 'kindconnect'
   _VITE_FIREBASE_API_KEY: ''
   _VITE_FIREBASE_AUTH_DOMAIN: ''
   _VITE_FIREBASE_PROJECT_ID: ''
   _VITE_FIREBASE_STORAGE_BUCKET: ''
   _VITE_FIREBASE_MESSAGING_SENDER_ID: ''
   _VITE_FIREBASE_APP_ID: ''
-  _VITE_GEMINI_API_KEY: ''
+  _VITE_AI_API_URL: ''
 
 options:
   logging: CLOUD_LOGGING_ONLY

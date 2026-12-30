@@ -1,32 +1,28 @@
-import React from 'react';
-import { getUrgencyColor } from '../utils/urgencyHelpers';
+import React from 'react'
+import { getUrgencyColor } from '../utils/urgencyHelpers'
 
 export default function UrgencyBadge({ level, score }) {
-  if (!level) return (
-    <span style={{ 
-      padding: '0.25rem 0.5rem', 
-      borderRadius: '9999px', 
-      fontSize: '0.875rem', 
-      fontWeight: 'bold', 
-      backgroundColor: '#9ca3af', 
-      color: 'white' 
-    }}>
-      Pending
-    </span>
-  );
-  
-  const bgColor = getUrgencyColor(level);
+  const safeLevel = level || 'Pending'
+  const palette = getUrgencyColor(safeLevel)
+
   return (
-    <span style={{ 
-      backgroundColor: bgColor, 
-      color: 'white', 
-      padding: '0.25rem 0.75rem', 
-      borderRadius: '9999px', 
-      fontSize: '0.875rem', 
-      fontWeight: 'bold',
-      display: 'inline-block'
-    }}>
-      {level} {score !== undefined && score !== null ? score : ''}
+    <span
+      style={{
+        backgroundColor: palette.bg,
+        color: palette.text,
+        border: `1px solid ${palette.border}`,
+        padding: '0.2rem 0.65rem',
+        borderRadius: '9999px',
+        fontSize: '0.75rem',
+        fontWeight: '700',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '0.35rem',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      <span>{safeLevel}</span>
+      {score !== undefined && score !== null && <span>{score}</span>}
     </span>
-  );
+  )
 }
