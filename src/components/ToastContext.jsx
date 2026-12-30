@@ -1,38 +1,54 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react'
 
-const ToastContext = createContext();
+const ToastContext = createContext({ showToast: () => {} })
 
-export const useToast = () => useContext(ToastContext);
+export const useToast = () => useContext(ToastContext)
 
 export const ToastProvider = ({ children }) => {
-  const [toast, setToast] = useState(null);
+  const [toast, setToast] = useState(null)
+  const timerRef = useRef(null)
 
   const showToast = useCallback((message, type = 'error') => {
-    setToast({ message, type });
-    setTimeout(() => setToast(null), 4000);
-  }, []);
+    if (timerRef.current) clearTimeout(timerRef.current)
+    setToast({ message, type })
+    timerRef.current = setTimeout(() => setToast(null), 4500)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+    }
+  }, [])
+
+  const bg = toast?.type === 'success' ? '#15803d' : toast?.type === 'info' ? '#334155' : '#b91c1c'
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
       {toast && (
-        <div style={{
-          position: 'fixed',
-          bottom: '2rem',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          backgroundColor: toast.type === 'error' ? '#dc2626' : '#3b82f6',
-          color: 'white',
-          padding: '0.75rem 1.5rem',
-          borderRadius: '4px',
-          boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-          zIndex: 9999,
-          fontWeight: 'bold',
-          textAlign: 'center'
-        }}>
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            bottom: '1.5rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            backgroundColor: bg,
+            color: '#fff',
+            padding: '0.75rem 1.25rem',
+            borderRadius: '8px',
+            boxShadow: '0 8px 20px rgba(0,0,0,0.2)',
+            zIndex: 9999,
+            fontWeight: 600,
+            fontSize: '0.9rem',
+            maxWidth: '90vw',
+            textAlign: 'center',
+          }}
+        >
           {toast.message}
         </div>
       )}
     </ToastContext.Provider>
-  );
-};
+  )
+}

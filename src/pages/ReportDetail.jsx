@@ -1,165 +1,242 @@
-import { useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { db, updateReport } from '../firebase'
 import { doc, getDoc } from 'firebase/firestore'
+import { db, overrideReportUrgency } from '../firebase'
 import { predictImpact } from '../gemini'
+import { scoreToLevel } from '../utils/fallbackScore'
+import { useAuth } from '../context/AuthContext'
+import { useToast } from '../components/ToastContext'
+import UrgencyBadge from '../components/UrgencyBadge'
+import StatusBadge from '../components/StatusBadge'
 import LoadingSpinner from '../components/LoadingSpinner'
 
 export default function ReportDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const { isCoordinatorOrAdmin } = useAuth()
+  const { showToast } = useToast()
+
   const [report, setReport] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [impactPrediction, setImpactPrediction] = useState(null)
-  const [predicting, setPredicting] = useState(false)
+  const [scenario, setScenario] = useState(null)
+  const [scenarioLoading, setScenarioLoading] = useState(false)
+
+  const [overrideScore, setOverrideScore] = useState('')
+  const [overrideReason, setOverrideReason] = useState('')
+  const [savingOverride, setSavingOverride] = useState(false)
 
   useEffect(() => {
-    const fetchReport = async () => {
-      const docRef = doc(db, 'reports', id)
-      const docSnap = await getDoc(docRef)
-      if (docSnap.exists()) {
-        setReport({ id: docSnap.id, ...docSnap.data() })
-      } else {
-        console.error("No such report!")
+    let active = true
+    const load = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'reports', id))
+        if (!active) return
+        if (snap.exists()) {
+          const data = { id: snap.id, ...snap.data() }
+          setReport(data)
+          setOverrideScore(String(data.urgencyScore ?? ''))
+          setScenarioLoading(true)
+          const res = await predictImpact(data)
+          if (active) setScenario(res)
+        } else {
+          setReport(null)
+        }
+      } catch (err) {
+        console.error('Error loading report:', err)
+      } finally {
+        if (active) {
+          setLoading(false)
+          setScenarioLoading(false)
+        }
       }
-      setLoading(false)
     }
-    fetchReport()
+    load()
+    return () => { active = false }
   }, [id])
 
-  useEffect(() => {
-    if (report && !impactPrediction && !predicting) {
-      setPredicting(true)
-      predictImpact(report).then(res => {
-        setImpactPrediction(res || { error: true })
-        setPredicting(false)
-      })
+  const handleOverride = async (e) => {
+    e.preventDefault()
+    const num = Number(overrideScore)
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+      showToast('Score must be between 0 and 100.', 'error')
+      return
     }
-  }, [report, impactPrediction, predicting])
+    if (!overrideReason.trim()) {
+      showToast('Provide a coordinator reason for overriding urgency.', 'error')
+      return
+    }
 
-  if (loading) return <LoadingSpinner />
-  if (!report) return (
-    <div className="page-container" style={{ textAlign: 'center', padding: '4rem 1rem' }}>
-      <h2 style={{ color: 'var(--text-main)' }}>Report Not Found</h2>
-      <p style={{ color: 'var(--text-dim)', marginBottom: '2rem' }}>This report may have been deleted or does not exist.</p>
-      <Link to="/dashboard" style={btnStyle}>Back to Dashboard</Link>
-    </div>
-  )
+    setSavingOverride(true)
+    try {
+      const level = scoreToLevel(num)
+      await overrideReportUrgency(id, {
+        urgencyScore: Math.round(num),
+        urgencyLevel: level,
+        reason: overrideReason.trim(),
+      })
+      setReport((prev) => ({
+        ...prev,
+        urgencyScore: Math.round(num),
+        urgencyLevel: level,
+        urgencyOverrideReason: overrideReason.trim(),
+        needsHumanReview: false,
+      }))
+      setOverrideReason('')
+      showToast('Urgency override saved and logged.', 'success')
+    } catch (err) {
+      showToast(err.message || 'Override failed.', 'error')
+    } finally {
+      setSavingOverride(false)
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="page-container" style={{ textAlign: 'center', paddingTop: '8rem' }}>
+        <LoadingSpinner /> Loading report...
+      </div>
+    )
+  }
+
+  if (!report) {
+    return (
+      <div className="page-container" style={{ maxWidth: '520px', textAlign: 'center' }}>
+        <div className="card" style={{ padding: '2rem' }}>
+          <h2>Report Not Found</h2>
+          <p style={{ color: 'var(--text-dim)' }}>This report does not exist or may have been removed.</p>
+          <Link to="/dashboard" className="btn-primary" style={{ textDecoration: 'none' }}>Back to Dashboard</Link>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="report-detail page-container" style={{ maxWidth: '900px', marginTop: '2rem' }}>
-      <Link to="/dashboard" style={{ color: 'var(--text-dim)', textDecoration: 'none', marginBottom: '1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem', transition: 'color 0.2s', fontSize: '0.9rem' }}>
-        <span>&larr;</span> Back to Dashboard
+    <div className="page-container" style={{ maxWidth: '920px' }}>
+      <Link to="/dashboard" style={{ color: 'var(--text-dim)', textDecoration: 'none', display: 'inline-block', marginBottom: '1rem', fontSize: '0.9rem' }}>
+        &larr; Back to Dashboard
       </Link>
-      
-      <div className="card" style={cardStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', borderBottom: '1px solid var(--border)', paddingBottom: '1rem' }}>
+
+      <div className="card" style={{ padding: '1.5rem', marginBottom: '1.25rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.75rem', borderBottom: '1px solid var(--border)', paddingBottom: '1rem', marginBottom: '1rem' }}>
           <div>
-            <h1 className="gradient-text" style={{ margin: '0 0 0.25rem 0', fontSize: '1.5rem' }}>Report Details</h1>
-            <div style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>ID: {report.id}</div>
+            <h1 style={{ margin: '0 0 0.25rem 0', fontSize: '1.5rem', textTransform: 'capitalize' }}>
+              {report.issueType} Report
+            </h1>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>ID: {report.id}</div>
           </div>
-          <span className="status-tag" style={{ 
-            background: `var(--${report.urgencyLevel?.toLowerCase()}-bg, var(--bg-dark))`,
-            color: `var(--${report.urgencyLevel?.toLowerCase()}, var(--text-dim))`,
-            border: `1px solid var(--${report.urgencyLevel?.toLowerCase()})20`
-          }}>
-            {report.urgencyLevel || 'Scoring...'} | Score: {report.urgencyScore ?? 'N/A'}
-          </span>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <UrgencyBadge level={report.urgencyLevel} score={report.urgencyScore} />
+            <StatusBadge status={report.status} />
+          </div>
         </div>
 
-        <div style={gridStyle}>
-          <div style={{ fontSize: '0.9rem' }}><strong>Type:</strong> {report.issueType?.toUpperCase()}</div>
-          <div style={{ fontSize: '0.9rem' }}><strong>Location:</strong> {report.location}</div>
-          <div style={{ fontSize: '0.9rem' }}><strong>Status:</strong> {report.status}</div>
-          <div style={{ fontSize: '0.9rem' }}><strong>Affected Count:</strong> {report.affectedCount}</div>
+        <div className="form-grid-2" style={{ fontSize: '0.9rem', marginBottom: '1rem' }}>
+          <div><strong>Location:</strong> {report.location}</div>
+          <div><strong>Reported Affected:</strong> {report.affectedCount}</div>
+          <div><strong>Severity (self-reported):</strong> {report.severityRaw}/5</div>
+          <div><strong>Scoring Method:</strong> {report.scoringMethod || 'pending'} {report.scoringVersion ? `(v${report.scoringVersion})` : ''}</div>
         </div>
 
-        <div style={{ marginTop: '1.5rem' }}>
-          <strong>Description:</strong>
-          <p style={{ background: 'var(--bg-dark)', padding: '1rem', borderRadius: '4px', marginTop: '0.5rem' }}>
-            {report.description}
-          </p>
+        <div style={{ background: 'var(--bg-dark)', padding: '0.9rem', borderRadius: '8px', border: '1px solid var(--border)', marginBottom: '1rem' }}>
+          <strong style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-dim)', marginBottom: '0.25rem' }}>DESCRIPTION</strong>
+          <p style={{ margin: 0 }}>{report.description}</p>
         </div>
 
-        <div style={{ marginTop: '1.5rem', background: 'rgba(129, 140, 248, 0.05)', border: '1px solid var(--accent-primary)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 0 15px rgba(129, 140, 248, 0.08)' }}>
-          <h3 style={{ marginTop: 0, color: 'var(--accent-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.1rem' }}>
-            <span style={{ fontSize: '1.25rem' }}>✨</span> AI Analysis
+        <div style={{ background: 'var(--bg-dark)', padding: '1rem', borderRadius: '8px', borderLeft: '3px solid var(--accent-primary)', marginBottom: '1rem' }}>
+          <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem', color: 'var(--accent-primary)' }}>
+            Hybrid Urgency Assessment (Decision Support)
           </h3>
-          <div style={{ display: 'grid', gap: '0.75rem', marginTop: '0.75rem', fontSize: '0.9rem' }}>
-            <div><strong style={{ color: 'var(--text-dim)' }}>Summary:</strong> <span style={{ color: 'var(--text-main)' }}>{report.aiSummary || 'Pending...'}</span></div>
-            <div><strong style={{ color: 'var(--text-dim)' }}>Action Category:</strong> <span style={{ color: 'var(--accent-secondary)', fontWeight: 'bold' }}>{report.aiActionCategory || 'Pending...'}</span></div>
-            <div><strong style={{ color: 'var(--text-dim)' }}>Reasoning:</strong> <span style={{ fontStyle: 'italic' }}>{report.aiReason || 'Pending...'}</span></div>
-          </div>
+          <p style={{ margin: '0 0 0.4rem 0', fontSize: '0.9rem' }}><strong>Summary:</strong> {report.aiSummary || 'Pending'}</p>
+          <p style={{ margin: '0 0 0.4rem 0', fontSize: '0.9rem' }}><strong>Recommended Action:</strong> {report.aiActionCategory || 'Pending'}</p>
+          <p style={{ margin: '0 0 0.4rem 0', fontSize: '0.88rem', color: 'var(--text-dim)' }}><strong>Reasoning:</strong> {report.aiReason || 'Pending'}</p>
+          {report.needsHumanReview && (
+            <div style={{ marginTop: '0.5rem', background: 'var(--high-bg)', color: 'var(--high)', padding: '0.45rem 0.7rem', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 600 }}>
+              Flagged for immediate coordinator review.
+            </div>
+          )}
+          {Array.isArray(report.missingInfo) && report.missingInfo.length > 0 && (
+            <div style={{ marginTop: '0.6rem', fontSize: '0.82rem', color: 'var(--text-dim)' }}>
+              <strong>Missing / Uncertain Information:</strong>
+              <ul style={{ margin: '0.25rem 0 0 1.2rem', padding: 0 }}>
+                {report.missingInfo.map((m, i) => <li key={i}>{m}</li>)}
+              </ul>
+            </div>
+          )}
+          {report.urgencyOverrideReason && (
+            <div style={{ marginTop: '0.6rem', fontSize: '0.82rem', color: 'var(--low)' }}>
+              <strong>Coordinator Override:</strong> {report.urgencyOverrideReason}
+            </div>
+          )}
         </div>
 
-        <div style={{ marginTop: '1.5rem', background: 'rgba(217, 70, 239, 0.05)', border: '1px solid var(--accent-secondary)', borderRadius: '12px', padding: '1.25rem', boxShadow: '0 0 15px rgba(217, 70, 239, 0.08)' }}>
-          <h3 style={{ marginTop: 0, color: 'var(--accent-secondary)', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.1rem' }}>
-            <span style={{ fontSize: '1.25rem' }}>🔮</span> Future Impact Prediction
+        {/* Evidence-based scenario */}
+        <div style={{ background: 'var(--bg-dark)', padding: '1rem', borderRadius: '8px', borderLeft: '3px solid var(--accent-secondary)', marginBottom: '1rem' }}>
+          <h3 style={{ margin: '0 0 0.5rem 0', fontSize: '1rem', color: 'var(--accent-secondary)' }}>
+            Evidence-Grounded 24-48h Scenario ({scenario?.source || 'loading'})
           </h3>
-          <div style={{ marginTop: '0.75rem', fontSize: '0.9rem' }}>
-            {predicting ? (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-dim)' }}>
-                <LoadingSpinner /> Analyzing 24-48 hour risk...
-              </div>
-            ) : impactPrediction?.error ? (
-              <div style={{ color: 'var(--text-dim)' }}>Prediction unavailable</div>
-            ) : impactPrediction ? (
-              <div style={{ display: 'grid', gap: '0.75rem' }}>
-                <div>
-                  <strong style={{ color: 'var(--text-dim)' }}>Risk Level:</strong>{' '}
-                  <span style={{ color: impactPrediction.riskLevel === 'Severe' || impactPrediction.riskLevel === 'High' ? 'var(--critical)' : impactPrediction.riskLevel === 'Medium' ? 'var(--medium)' : 'var(--low)', fontWeight: 'bold' }}>
-                    {impactPrediction.riskLevel}
-                  </span>
-                </div>
-                <div><strong style={{ color: 'var(--text-dim)' }}>Predicted Impact:</strong> <span style={{ color: 'var(--text-main)' }}>{impactPrediction.predictedImpact}</span></div>
-              </div>
-            ) : null}
-          </div>
+          {scenarioLoading ? (
+            <LoadingSpinner />
+          ) : scenario ? (
+            <div style={{ fontSize: '0.86rem', display: 'grid', gap: '0.4rem' }}>
+              <div><strong>Qualitative Risk Level:</strong> {scenario.riskLevel}</div>
+              <div><strong>Scenario Assessment:</strong> {scenario.predictedImpact}</div>
+              {Array.isArray(scenario.assumptions) && scenario.assumptions.length > 0 && (
+                <div style={{ color: 'var(--text-dim)' }}><strong>Assumptions:</strong> {scenario.assumptions.join(' ')}</div>
+              )}
+              {Array.isArray(scenario.recommendedActions) && scenario.recommendedActions.length > 0 && (
+                <div><strong>Recommended Next Steps:</strong> {scenario.recommendedActions.join(' · ')}</div>
+              )}
+            </div>
+          ) : null}
         </div>
 
-        {report.status !== 'assigned' && report.status !== 'resolved' && (
-          <div style={{ marginTop: '2rem', textAlign: 'center' }}>
-            <button 
-              onClick={() => navigate(`/match/${id}`)}
-              style={{...btnStyle, padding: '0.75rem 2rem', fontSize: '1rem', background: 'var(--accent-gradient)'}}
-            >
-              Find Volunteers &rarr;
-            </button>
-          </div>
+        {isCoordinatorOrAdmin && (
+          <form onSubmit={handleOverride} style={{ borderTop: '1px solid var(--border)', paddingTop: '1rem', marginTop: '1rem' }}>
+            <h3 style={{ margin: '0 0 0.6rem 0', fontSize: '0.95rem' }}>Coordinator Urgency Override</h3>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                value={overrideScore}
+                onChange={(e) => setOverrideScore(e.target.value)}
+                className="form-input"
+                style={{ width: '100px' }}
+                aria-label="Override urgency score"
+                placeholder="0-100"
+              />
+              <input
+                type="text"
+                value={overrideReason}
+                onChange={(e) => setOverrideReason(e.target.value)}
+                className="form-input"
+                style={{ flex: 1, minWidth: '200px' }}
+                aria-label="Reason for override"
+                placeholder="Reason for overriding score (recorded in audit log)"
+              />
+              <button type="submit" disabled={savingOverride} className="btn-secondary">
+                {savingOverride ? 'Saving...' : 'Apply Override'}
+              </button>
+            </div>
+          </form>
         )}
 
-        {(report.status === 'assigned' || report.status === 'resolved') && (
-          <div style={{ marginTop: '3rem', padding: '1.5rem', background: 'rgba(82, 196, 26, 0.1)', border: '1px solid var(--low)', borderRadius: '12px', textAlign: 'center' }}>
-            <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--low)', fontSize: '1.5rem' }}>✅ Task Assigned</h3>
-            <p style={{ margin: 0, fontSize: '1.1rem' }}>This report is currently being handled by <strong style={{ color: 'var(--text-main)' }}>{report.assignedVolunteerName || 'a volunteer'}</strong>.</p>
-          </div>
-        )}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border)', flexWrap: 'wrap', gap: '0.75rem' }}>
+          {report.status !== 'assigned' && report.status !== 'completed' && report.status !== 'resolved' ? (
+            isCoordinatorOrAdmin ? (
+              <button onClick={() => navigate(`/match/${id}`)} className="btn-primary">
+                Find Qualified Volunteers &rarr;
+              </button>
+            ) : (
+              <span style={{ fontSize: '0.85rem', color: 'var(--text-dim)' }}>Awaiting coordinator assignment.</span>
+            )
+          ) : (
+            <span style={{ color: 'var(--low)', fontWeight: 600, fontSize: '0.9rem' }}>
+              Status: {report.status} {report.assignedVolunteerName ? `— assigned to ${report.assignedVolunteerName}` : ''}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )
-}
-
-const cardStyle = {
-  background: 'var(--card-bg)',
-  padding: '1.5rem',
-  borderRadius: '8px',
-  border: '1px solid var(--border)'
-}
-
-const gridStyle = {
-  display: 'grid',
-  gridTemplateColumns: '1fr 1fr',
-  gap: '1rem',
-  marginTop: '1rem'
-}
-
-const btnStyle = {
-  background: 'var(--accent-primary)',
-  color: 'white',
-  border: 'none',
-  padding: '0.8rem 1.5rem',
-  borderRadius: '6px',
-  cursor: 'pointer',
-  fontWeight: 'bold',
-  fontSize: '1rem'
 }
