@@ -1,0 +1,26 @@
+name: KindConnect CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Ensure no Gemini key leaks into dist bundle
+        run: |
+          if grep -rn "VITE_GEMINI_API_KEY" dist/; then
+            echo "ERROR: VITE_GEMINI_API_KEY found in dist bundle"
+            exit 1
+          fi
