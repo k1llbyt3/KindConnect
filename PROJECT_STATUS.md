@@ -31,7 +31,6 @@
 
 ## Remaining Manual Verification & Action Required
 
-1. **Revoke & rotate Gemini API key:** Move the existing key from `.env`'s `VITE_GEMINI_API_KEY` into `GEMINI_API_KEY` (server-side only) and revoke the previously exposed key in Google AI Studio.
-2. **Assign elevated roles in Firestore:** Manually set `role` to `coordinator`, `partner_ngo`, or `admin` in `users/{uid}` for authorized accounts (self-signup cannot grant these).
-3. **Interactive Emulator / Browser QA:** Start `npm run emulators`, `npm run server`, and `npm run dev` to perform live end-to-end UI testing and add `@firebase/rules-unit-testing` dynamic emulator rule assertions.
-4. **Deployment approval:** No rules, containers, or services were pushed or deployed to production. Confirm a `LICENSE` file if desired.
+1. **Assign elevated roles in Firestore:** Manually set `role` to `coordinator`, `partner_ngo`, or `admin` in `users/{uid}` for authorized accounts (self-signup cannot grant these).
+2. **Interactive Emulator / Browser QA:** Start `npm run emulators`, `npm run server`, and `npm run dev` to perform live end-to-end UI testing and add `@firebase/rules-unit-testing` dynamic emulator rule assertions.
+3. **Deployment approval:** No rules, containers, or services were pushed or deployed to production. Confirm a `LICENSE` file if desired.

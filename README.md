@@ -183,8 +183,6 @@ copy .env.example .env
 
 Fill in your public Firebase client config (`VITE_FIREBASE_*`) and your **server-side** Gemini key (`GEMINI_API_KEY`, **without** the `VITE_` prefix).
 
-> If a `VITE_GEMINI_API_KEY` was previously used in a browser build or shared environment, **revoke and rotate it** in Google AI Studio and place the new key only in `GEMINI_API_KEY`.
-
 ### 3. Run the backend AI proxy and frontend
 
 Open two Windows CMD terminals in the `KindConnect` directory:

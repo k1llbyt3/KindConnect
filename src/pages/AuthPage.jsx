@@ -6,7 +6,7 @@ import { ROLES } from '../utils/constants'
 import LoadingSpinner from '../components/LoadingSpinner'
 
 export default function AuthPage() {
-  const { login, register, isAuthenticated, profile, logout } = useAuth()
+  const { login, register, enterDemoMode, isAuthenticated, isDemo, profile, logout } = useAuth()
   const { showToast } = useToast()
   const navigate = useNavigate()
   const location = useLocation()
@@ -171,6 +171,19 @@ export default function AuthPage() {
 
           <button type="submit" disabled={submitting} className="btn-primary" style={{ marginTop: '0.25rem' }}>
             {submitting ? <><LoadingSpinner /> Processing...</> : mode === 'signin' ? 'Sign In' : 'Create Account'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              enterDemoMode(ROLES.COORDINATOR)
+              showToast('Entered Demo Mode (no login required).', 'info')
+              navigate(redirectTo === '/auth' ? '/dashboard' : redirectTo, { replace: true })
+            }}
+            className="btn-secondary"
+            style={{ width: '100%' }}
+          >
+            Continue with Demo Login (No Auth)
           </button>
         </form>
       </div>

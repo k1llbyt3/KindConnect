@@ -15,7 +15,7 @@ const WORKSPACES = [
 
 export default function RoleSelector() {
   const navigate = useNavigate()
-  const { isAuthenticated, profile } = useAuth()
+  const { isAuthenticated, isDemo, profile, enterDemoMode } = useAuth()
 
   return (
     <div className="page-container" style={{ maxWidth: '1040px' }}>
@@ -28,12 +28,25 @@ export default function RoleSelector() {
         </p>
 
         {!isAuthenticated ? (
-          <Link to="/auth" className="btn-primary" style={{ textDecoration: 'none' }}>
-            Sign In or Register
-          </Link>
+          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link to="/auth" className="btn-primary" style={{ textDecoration: 'none' }}>
+              Sign In or Register
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                enterDemoMode()
+                navigate('/dashboard')
+              }}
+              className="btn-secondary"
+            >
+              Demo Login (No Auth)
+            </button>
+          </div>
         ) : (
           <p style={{ fontSize: '0.9rem', color: 'var(--text-dim)', margin: 0 }}>
-            Signed in as <strong>{profile?.displayName || profile?.email}</strong> · Role:{' '}
+            Signed in as <strong>{profile?.displayName || profile?.email}</strong>
+            {isDemo ? ' (Demo Mode)' : ''} · Role:{' '}
             <strong style={{ textTransform: 'capitalize' }}>{(profile?.role || 'citizen').replace('_', ' ')}</strong>
           </p>
         )}
