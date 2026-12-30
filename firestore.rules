@@ -1,35 +1,167 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Limits access to the demo period to prevent long-term public access
-    function isDemoPeriod() {
-      return request.time < timestamp.date(2026, 6, 1);
+
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    // 🚨 EMERGENCY REPORTS
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(role) {
+      return isSignedIn() && userProfile().role == role;
+    }
+
+    function isCoordinatorOrAdmin() {
+      return hasRole('coordinator') || hasRole('admin');
+    }
+
+    function isPartnerOrCoordinator() {
+      return hasRole('partner_ngo') || hasRole('coordinator') || hasRole('admin');
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // User profiles: self-registration restricted to citizen or volunteer ONLY
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isCoordinatorOrAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role in ['citizen', 'volunteer']
+        && request.resource.data.keys().hasAll(['role', 'createdAt']);
+      allow update: if isCoordinatorOrAdmin()
+        || (isSignedIn()
+            && request.auth.uid == userId
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.organizationId == resource.data.organizationId);
+      allow delete: if hasRole('admin');
+    }
+
+    // Emergency reports
     match /reports/{reportId} {
-      allow read, write: if isDemoPeriod(); 
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.status == 'open'
+        && request.resource.data.issueType is string
+        && request.resource.data.description is string
+        && request.resource.data.description.size() >= 10
+        && request.resource.data.description.size() <= 800
+        && request.resource.data.affectedCount is number
+        && request.resource.data.affectedCount >= 1
+        && request.resource.data.severityRaw is number
+        && request.resource.data.severityRaw >= 1
+        && request.resource.data.severityRaw <= 5
+        && !('verified' in request.resource.data && request.resource.data.verified == true);
+      allow update: if isCoordinatorOrAdmin()
+        || (isSignedIn()
+            && resource.data.reporterUid == request.auth.uid
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.urgencyScore == resource.data.urgencyScore
+            && request.resource.data.urgencyLevel == resource.data.urgencyLevel
+            && request.resource.data.verified == resource.data.verified);
+      allow delete: if hasRole('admin');
     }
 
-    // 🤝 VOLUNTEERS
+    // Volunteers: users can manage their own profile but cannot spoof reliability/completed stats
     match /volunteers/{volunteerId} {
-      allow read, write: if isDemoPeriod();
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.tasksCompleted == 0
+        && request.resource.data.reliabilityScore == 50;
+      allow update: if isCoordinatorOrAdmin()
+        || (isSignedIn()
+            && resource.data.ownerUid == request.auth.uid
+            && request.resource.data.tasksCompleted == resource.data.tasksCompleted
+            && request.resource.data.reliabilityScore == resource.data.reliabilityScore);
+      allow delete: if hasRole('admin');
     }
 
-    // 📋 TASKS
+    // Tasks: only coordinators/admins assign; assigned volunteers advance status strictly
     match /tasks/{taskId} {
-      allow read, write: if isDemoPeriod();
+      allow read: if isSignedIn() && (
+        isCoordinatorOrAdmin()
+        || resource.data.volunteerUid == request.auth.uid
+        || resource.data.status == 'completed'
+      );
+      allow create: if isCoordinatorOrAdmin()
+        && request.resource.data.status == 'assigned'
+        && request.resource.data.reportId is string
+        && request.resource.data.volunteerId is string;
+      allow update: if isCoordinatorOrAdmin()
+        || (isSignedIn()
+            && resource.data.volunteerUid == request.auth.uid
+            && (
+              (resource.data.status == 'assigned' && request.resource.data.status == 'accepted')
+              || (resource.data.status == 'accepted' && request.resource.data.status == 'in_progress')
+              || (resource.data.status == 'in_progress' && request.resource.data.status == 'completed')
+            )
+            && request.resource.data.verified == resource.data.verified);
+      allow delete: if hasRole('admin');
     }
 
-    // 🧩 CLUSTERS (Required for Partner NGO & Funding)
+    // Crisis clusters
     match /clusters/{clusterId} {
-      allow read, write: if isDemoPeriod();
+      allow read: if isSignedIn();
+      allow create, update: if isPartnerOrCoordinator();
+      allow delete: if hasRole('admin');
     }
 
-    // 📊 INSIGHTS
+    // Weekly operational insights
     match /insights/{insightId} {
-      allow read, write: if isDemoPeriod();
+      allow read: if isSignedIn();
+      allow create: if isCoordinatorOrAdmin();
+      allow update, delete: if hasRole('admin');
+    }
+
+    // Resource inventory (Feature 2)
+    match /resources/{resourceId} {
+      allow read: if isPartnerOrCoordinator();
+      allow create: if isPartnerOrCoordinator()
+        && request.resource.data.availableQuantity is number
+        && request.resource.data.availableQuantity >= 0
+        && request.resource.data.reservedQuantity == 0
+        && request.resource.data.distributedQuantity == 0;
+      allow update: if isPartnerOrCoordinator()
+        && request.resource.data.availableQuantity >= 0
+        && request.resource.data.reservedQuantity >= 0
+        && request.resource.data.distributedQuantity >= 0;
+      allow delete: if hasRole('admin');
+    }
+
+    // Resource requests (Feature 2)
+    match /resource_requests/{requestId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.resource.data.requestedByUid == request.auth.uid
+        && request.resource.data.requestedQuantity is number
+        && request.resource.data.requestedQuantity > 0
+        && request.resource.data.status == 'open';
+      allow update: if isPartnerOrCoordinator();
+      allow delete: if hasRole('admin');
+    }
+
+    // Resource allocations (Feature 2)
+    match /allocations/{allocationId} {
+      allow read: if isPartnerOrCoordinator();
+      allow create: if isPartnerOrCoordinator()
+        && request.resource.data.quantity is number
+        && request.resource.data.quantity > 0;
+      allow update, delete: if hasRole('admin');
+    }
+
+    // Append-only audit logs
+    match /audit_logs/{logId} {
+      allow read: if isCoordinatorOrAdmin();
+      allow create: if isSignedIn()
+        && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
     }
   }
 }
